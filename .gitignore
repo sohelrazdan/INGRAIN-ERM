@@ -1,0 +1,20 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Local runtime storage (SQLite DB, protected uploads, backups, logs)
+storage/
+
+# Environment secrets
+.env
+.env.local
+
+# Playwright verification artifacts
+.playwright-cli/
