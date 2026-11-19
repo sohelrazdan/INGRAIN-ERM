@@ -90,3 +90,17 @@ Start-Sleep -Seconds 3
 $health = Invoke-RestMethod -Uri "http://127.0.0.1:$SelectedPort/api/health" -TimeoutSec 10
 Write-Host "INGRAIN iResume service started successfully on http://127.0.0.1:$SelectedPort" -ForegroundColor Green
 Write-Host ($health | ConvertTo-Json -Depth 3)
+
+# 6. Non-invasive check of local Ollama (127.0.0.1:11434) and qwen3:4b availability
+try {
+  $tags = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 5
+  $modelNames = @($tags.models | ForEach-Object { $_.name })
+  if ($modelNames -contains "qwen3:4b") {
+    Write-Host "Local Ollama verified on 127.0.0.1:11434 with model 'qwen3:4b' ready." -ForegroundColor Green
+  } else {
+    Write-Warning "Local Ollama is running, but 'qwen3:4b' was not found. Run: ollama pull qwen3:4b"
+  }
+} catch {
+  Write-Warning "Local Ollama is not reachable on 127.0.0.1:11434 right now. Start Ollama and verify in Settings -> AI Settings."
+}
+

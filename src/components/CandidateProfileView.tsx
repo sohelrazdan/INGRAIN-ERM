@@ -550,18 +550,45 @@ export function CandidateProfileView({
                     {ai ? ai.status : 'Not Generated'}
                   </span>
                   {ai?.modelName ? ` · Model: ${ai.modelName}` : ''}
+                  {ai?.completedAt
+                    ? ` · Completed ${new Date(ai.completedAt).toLocaleString('en-IN')}`
+                    : ''}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {ai?.status === 'Completed' && (
-                  <button
-                    type="button"
-                    onClick={handleCopyAiSummary}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-300 hover:bg-zinc-50 rounded-lg cursor-pointer"
-                  >
-                    {copiedAi ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedAi ? 'Copied' : 'Copy AI Summary'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAiTab('summary')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+                        aiTab === 'summary'
+                          ? 'text-[#EA580C] bg-orange-50/60 border-orange-200'
+                          : 'text-zinc-700 bg-white border-zinc-300 hover:bg-zinc-50'
+                      }`}
+                    >
+                      View AI Analysis
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAiTab('questions')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+                        aiTab === 'questions'
+                          ? 'text-[#EA580C] bg-orange-50/60 border-orange-200'
+                          : 'text-zinc-700 bg-white border-zinc-300 hover:bg-zinc-50'
+                      }`}
+                    >
+                      Suggested Interview Questions
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyAiSummary}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-300 hover:bg-zinc-50 rounded-lg cursor-pointer"
+                    >
+                      {copiedAi ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedAi ? 'Copied' : 'Copy Summary'}
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -618,7 +645,7 @@ export function CandidateProfileView({
                   <div className="font-semibold">Local Ollama Processing Failed</div>
                   <p className="text-xs mt-1 leading-relaxed">
                     {ai.errorMessage ||
-                      'Could not reach local Ollama service. Verify Ollama is running in Settings and click Retry Analysis.'}
+                      'Could not reach local Ollama service. Verify Ollama is running in AI Settings and click Retry Analysis.'}
                   </p>
                 </div>
               </div>
@@ -626,6 +653,15 @@ export function CandidateProfileView({
 
             {ai && ai.status === 'Completed' && (
               <div className="space-y-5">
+                {/* Human Oversight Banner */}
+                <div className="rounded-lg bg-amber-50/80 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-semibold">AI Generated — Verify Before Use.</strong>{' '}
+                    Summaries and extracted details are generated locally by Ollama ({ai.modelName || 'qwen3:4b'}) to assist HR screening and must be verified against the original resume before any recruitment decision.
+                  </div>
+                </div>
+
                 {/* Interactive Segmented Tabs */}
                 <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-100 rounded-lg w-fit">
                   {(

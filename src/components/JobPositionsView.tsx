@@ -27,6 +27,7 @@ export function JobPositionsView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -50,6 +51,7 @@ export function JobPositionsView({
   const openCreate = () => {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setModalError(null);
     setModalOpen(true);
   };
 
@@ -65,13 +67,14 @@ export function JobPositionsView({
       preferredSkills: pos.preferredSkills.join(', '),
       isActive: pos.isActive,
     });
+    setModalError(null);
     setModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setError(null);
+    setModalError(null);
     try {
       const payload = {
         title: form.title.trim(),
@@ -98,7 +101,7 @@ export function JobPositionsView({
       setModalOpen(false);
       await loadPositions();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to save job position.');
+      setModalError(err instanceof ApiError ? err.message : 'Unable to save job position.');
     } finally {
       setSaving(false);
     }
@@ -238,6 +241,14 @@ export function JobPositionsView({
             <h2 className="text-lg font-semibold text-zinc-900 mb-4">
               {editingId ? 'Edit Job Position' : 'Add New Job Position'}
             </h2>
+            {modalError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700"
+              >
+                {modalError}
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="space-y-4 text-sm">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>

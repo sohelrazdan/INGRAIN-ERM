@@ -1,10 +1,7 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { hashPassword, verifyPassword } from './auth';
-import { buildSimplePdfBuffer } from './extractor';
-import { formatCandidateCode, normalizeIndianMobile } from '../shared/validation';
+import { formatCandidateCode } from '../shared/validation';
 
 export interface DbOptions {
   dbPath: string;
@@ -12,8 +9,9 @@ export interface DbOptions {
   seedSampleCandidates?: boolean;
 }
 
-const DEFAULT_POSITIONS = [
+export const DEFAULT_POSITIONS = [
   {
+    displayOrder: 1,
     title: 'Junior Architect',
     department: 'Architecture',
     minExp: 1,
@@ -24,95 +22,178 @@ const DEFAULT_POSITIONS = [
     preferredSkills: ['Lumion', 'V-Ray', 'Adobe Photoshop', 'Enscape'],
   },
   {
-    title: 'Senior Architect',
-    department: 'Architecture',
-    minExp: 5,
-    maxExp: 10,
-    description:
-      'Lead architectural design studios from concept to construction documentation, coordinate MEP/structural consultants, review statutory compliance (DCR/NBC), and mentor junior architects.',
-    mandatorySkills: ['AutoCAD', 'Revit BIM', 'Design Leadership', 'NBC / DCR Codes', 'Client Coordination'],
-    preferredSkills: ['Rhino 3D', 'Grasshopper', 'LEED / IGBC', 'Contract Administration'],
-  },
-  {
-    title: 'Associate Architect',
-    department: 'Architecture',
-    minExp: 8,
-    maxExp: 15,
-    description:
-      'Direct multiple studio verticals, manage client relationships, oversee project profitability, QA/QC design reviews, and represent INGRAIN Architects in executive design reviews.',
-    mandatorySkills: ['Studio Leadership', 'Architectural Detailing', 'Statutory Approvals', 'Project Delivery'],
-    preferredSkills: ['BIM Management', 'Urban Design', 'Green Building Certification'],
-  },
-  {
+    displayOrder: 2,
     title: 'Interior Designer',
     department: 'Interiors',
-    minExp: 2,
+    minExp: 1,
+    maxExp: 5,
+    description:
+      'Develop spatial layouts, material boards, bespoke joinery details, lighting plans, and site execution coordination for commercial, hospitality, and residential interiors.',
+    mandatorySkills: ['AutoCAD', 'SketchUp', 'Material Finishes', 'Joinery Detailing', 'Space Planning'],
+    preferredSkills: ['3ds Max', 'V-Ray', 'BOQ Preparation', 'Lighting Design'],
+  },
+  {
+    displayOrder: 3,
+    title: 'Purchase Manager',
+    department: 'Procurement',
+    minExp: 4,
+    maxExp: 10,
+    description:
+      'Manage vendor empanelment, material procurement, rate negotiations, purchase orders, delivery schedules, and cost optimization across construction and interior projects.',
+    mandatorySkills: ['Vendor Management', 'Rate Negotiation', 'Procurement Planning', 'PO & Billing', 'MS Excel'],
+    preferredSkills: ['Building Materials Knowledge', 'ERP / Tally', 'BOQ Comparison', 'Inventory Control'],
+  },
+  {
+    displayOrder: 4,
+    title: '3D Visualiser',
+    department: 'Visualization',
+    minExp: 1,
     maxExp: 6,
     description:
-      'Develop spatial layouts, material boards, bespoke joinery details, lighting plans, and site execution coordination for commercial, hospitality, and luxury residential interiors.',
-    mandatorySkills: ['AutoCAD', 'SketchUp', '3ds Max', 'Material Finishes', 'Joinery Detailing'],
-    preferredSkills: ['V-Ray', 'Corona Renderer', 'BOQ Preparation', 'Lighting Design'],
+      'Create photorealistic architectural and interior 3D renders, walkthroughs, lighting studies, and presentation visuals aligned with INGRAIN design intent.',
+    mandatorySkills: ['3ds Max', 'V-Ray / Corona', 'SketchUp', 'Adobe Photoshop', 'Lighting & Texturing'],
+    preferredSkills: ['Lumion', 'Enscape', 'Blender', 'Unreal Engine', 'Post-Production'],
   },
   {
-    title: 'Project Manager',
-    department: 'Project Management',
-    minExp: 6,
-    maxExp: 12,
-    description:
-      'Own end-to-end project schedules, contractor billing, QA/QC inspections, cost tracking, and client progress reporting across active INGRAIN construction sites.',
-    mandatorySkills: ['MS Project / Primavera', 'Site Execution', 'Billing & Reconciliation', 'Vendor Management'],
-    preferredSkills: ['AutoCAD', 'RERA Compliance', 'FIDIC Contracts', 'PMP'],
-  },
-  {
+    displayOrder: 5,
     title: 'Draftsman',
     department: 'CAD & Documentation',
-    minExp: 2,
+    minExp: 1,
     maxExp: 7,
     description:
-      'Prepare accurate architectural, structural coordination, and interior working drawings, municipal submission sets, and as-built documentation under studio standards.',
+      'Prepare accurate architectural and interior working drawings, municipal submission sets, detailing sheets, and as-built documentation under studio CAD standards.',
     mandatorySkills: ['AutoCAD 2D', 'Architectural Drafting', 'GFC Drawings', 'Layer Standards'],
     preferredSkills: ['Revit', 'SketchUp', 'PDF Plotting & Markup'],
   },
   {
-    title: 'Business Development Manager',
-    department: 'Business Development',
-    minExp: 4,
-    maxExp: 9,
-    description:
-      'Build institutional and developer partnerships, lead RFP/RFQ responses, manage client pitches, and expand INGRAIN Architects project pipeline across commercial and civic sectors.',
-    mandatorySkills: ['B2B Client Acquisition', 'Proposal Preparation', 'Architecture / Real Estate Network', 'Negotiation'],
-    preferredSkills: ['CRM Management', 'Tender Strategy', 'Presentation Design'],
-  },
-  {
-    title: 'Telecaller / Business Promoter',
+    displayOrder: 6,
+    title: 'Business Development Associate (Real Estate)',
     department: 'Business Development',
     minExp: 1,
-    maxExp: 4,
+    maxExp: 5,
     description:
-      'Conduct structured outbound outreach to developers and corporate clients, qualify project inquiries, schedule studio consultations, and maintain accurate lead logs.',
-    mandatorySkills: ['Outbound Calling', 'Lead Qualification', 'English & Hindi Fluency', 'MS Excel'],
-    preferredSkills: ['Marathi Fluency', 'CRM Tracking', 'Real Estate Outreach'],
+      'Build real estate developer and institutional relationships, qualify incoming project leads, coordinate studio presentations, and support proposal follow-ups.',
+    mandatorySkills: ['Real Estate Networking', 'Client Acquisition', 'Lead Follow-up', 'Communication', 'Proposals'],
+    preferredSkills: ['CRM Management', 'Architecture / Construction Industry Exposure', 'Negotiation'],
   },
   {
-    title: 'Tender Executive',
-    department: 'Contracts & Tendering',
-    minExp: 3,
+    displayOrder: 7,
+    title: 'Senior Interior Designer',
+    department: 'Interiors',
+    minExp: 5,
+    maxExp: 10,
+    description:
+      'Lead luxury residential, hospitality, and commercial interior studios from concept to handover, overseeing design detailing, client sign-offs, BOQs, and site execution teams.',
+    mandatorySkills: ['Interior Design Leadership', 'AutoCAD', 'Detailed Joinery & MEP Coordination', 'Client Management', 'BOQ & Budgeting'],
+    preferredSkills: ['3ds Max', 'SketchUp', 'Vendor Curation', 'Site Quality Audits'],
+  },
+  {
+    displayOrder: 8,
+    title: 'Associate Architect',
+    department: 'Architecture',
+    minExp: 7,
+    maxExp: 15,
+    description:
+      'Direct studio verticals, manage key client relationships, oversee project delivery quality, QA/QC design reviews, statutory approvals, and executive design presentations.',
+    mandatorySkills: ['Studio Leadership', 'Architectural Detailing', 'Statutory Approvals', 'Project Delivery'],
+    preferredSkills: ['BIM Management', 'Urban Design', 'Green Building Certification'],
+  },
+  {
+    displayOrder: 9,
+    title: 'Architect (Freshers)',
+    department: 'Architecture',
+    minExp: 0,
+    maxExp: 1,
+    description:
+      'Entry-level architectural role supporting concept sketches, 3D massing models, presentation boards, drafting revisions, and studio documentation under senior mentorship.',
+    mandatorySkills: ['B.Arch', 'AutoCAD', 'SketchUp', 'Design Presentation'],
+    preferredSkills: ['Revit', 'Adobe Photoshop', 'InDesign', 'Lumion'],
+  },
+  {
+    displayOrder: 10,
+    title: 'Internship',
+    department: 'Architecture & Interiors',
+    minExp: 0,
+    maxExp: 1,
+    description:
+      'Architectural and interior design studio internship providing hands-on exposure to design development, physical/3D modeling, working drawings, and site visits.',
+    mandatorySkills: ['AutoCAD', 'SketchUp', 'Design Portfolio', 'Pursuing B.Arch / Interior Design'],
+    preferredSkills: ['Photoshop', 'Revit', 'Rhino / Lumion', 'Model Making'],
+  },
+  {
+    displayOrder: 11,
+    title: 'Project Manager (Construction)',
+    department: 'Project Management',
+    minExp: 5,
+    maxExp: 12,
+    description:
+      'Own end-to-end construction schedules, contractor billing, QA/QC site inspections, safety compliance, cost tracking, and client progress reporting across active project sites.',
+    mandatorySkills: ['Construction Site Execution', 'Project Scheduling', 'Contractor Billing & Reconciliation', 'QA/QC Supervision'],
+    preferredSkills: ['MS Project / Primavera', 'AutoCAD', 'RERA Compliance', 'Safety Management'],
+  },
+  {
+    displayOrder: 12,
+    title: 'Civil Draughtsman',
+    department: 'CAD & Civil Engineering',
+    minExp: 1,
     maxExp: 7,
     description:
-      'Prepare BOQs, rate analysis, tender documentation, vendor empanelment comparisons, and e-tendering portal submissions for private and government architectural projects.',
-    mandatorySkills: ['BOQ & Estimation', 'Rate Analysis', 'E-Tendering Portals', 'MS Excel'],
-    preferredSkills: ['AutoCAD Quantity Takeoff', 'CPWD / PWD Norms', 'Contract Clauses'],
+      'Prepare civil, structural coordination, RCC detailing, site grading, drainage, and infrastructure working drawings aligned with engineering and municipal standards.',
+    mandatorySkills: ['AutoCAD Civil / 2D', 'RCC & Structural Drafting', 'Site Layout Drawings', 'Quantity Measurement'],
+    preferredSkills: ['Civil 3D', 'Revit Structure', 'Bar Bending Schedules', 'IS Code Conventions'],
   },
   {
+    displayOrder: 13,
+    title: 'Driver',
+    department: 'Operations & Logistics',
+    minExp: 2,
+    maxExp: 15,
+    description:
+      'Provide safe, punctual transport for studio leadership, site visits, material sample deliveries, and official errands with proper vehicle upkeep and route knowledge.',
+    mandatorySkills: ['Valid Driving License', 'Safe Driving Record', 'Local Route Knowledge', 'Punctuality'],
+    preferredSkills: ['Vehicle Maintenance Basics', 'GPS Navigation', 'Multi-City Site Travel'],
+  },
+  {
+    displayOrder: 14,
     title: 'Office Assistant',
     department: 'Administration',
     minExp: 1,
     maxExp: 5,
     description:
-      'Support studio administration, document filing, vendor courier coordination, reception desk management, and day-to-day operational logistics.',
+      'Support studio administration, document filing, courier and vendor coordination, reception support, stationery inventory, and day-to-day operational logistics.',
     mandatorySkills: ['MS Office', 'Documentation & Filing', 'Office Coordination', 'Communication'],
     preferredSkills: ['Tally Basics', 'Inventory Tracking', 'Travel Scheduling'],
   },
+  {
+    displayOrder: 15,
+    title: 'Telecaller',
+    department: 'Business Development',
+    minExp: 0,
+    maxExp: 4,
+    description:
+      'Conduct structured outbound and inbound calling to clients and developers, qualify project inquiries, schedule studio consultations, and maintain accurate call and lead logs.',
+    mandatorySkills: ['Outbound Calling', 'Lead Qualification', 'English & Hindi Fluency', 'MS Excel'],
+    preferredSkills: ['Marathi Fluency', 'CRM Tracking', 'Real Estate Outreach'],
+  },
+  {
+    displayOrder: 16,
+    title: 'Architect - Mid Level',
+    department: 'Architecture',
+    minExp: 3,
+    maxExp: 7,
+    description:
+      'Independently handle architectural design development, working drawing packages, consultant coordination, statutory submissions, and site execution follow-ups across studio projects.',
+    mandatorySkills: ['B.Arch', 'AutoCAD', 'Revit / BIM', 'GFC Working Drawings', 'Consultant & Site Coordination'],
+    preferredSkills: ['NBC / DCR Compliance', 'SketchUp', 'Lumion / Enscape', 'Client Presentations'],
+  },
+];
+
+const LEGACY_SUPERSEDED_POSITION_TITLES = [
+  'Senior Architect',
+  'Project Manager',
+  'Business Development Manager',
+  'Telecaller / Business Promoter',
+  'Tender Executive',
 ];
 
 export function initializeDatabase(options: DbOptions): Database.Database {
@@ -125,7 +206,7 @@ export function initializeDatabase(options: DbOptions): Database.Database {
   db.pragma('busy_timeout = 5000');
 
   runMigrations(db);
-  seedInitialData(db, options.uploadDir, options.seedSampleCandidates ?? true);
+  seedInitialData(db);
 
   return db;
 }
@@ -326,6 +407,75 @@ function runMigrations(db: Database.Database) {
     });
     tx();
   }
+
+  if (!applied.has(2)) {
+    const tx = db.transaction(() => {
+      const cols = db.prepare('PRAGMA table_info(job_positions)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'display_order')) {
+        db.exec('ALTER TABLE job_positions ADD COLUMN display_order INTEGER NOT NULL DEFAULT 1000');
+      }
+
+      const now = new Date().toISOString();
+
+      // Synchronize the 16 canonical INGRAIN job positions in exact required order (1..16).
+      // Existing positions matching by title keep their IDs so candidate applications stay linked.
+      const findByTitle = db.prepare(
+        'SELECT id FROM job_positions WHERE LOWER(TRIM(title)) = LOWER(?)'
+      );
+      const updateCanonical = db.prepare(
+        `UPDATE job_positions
+         SET title = ?, display_order = ?, is_active = 1, updated_at = ?
+         WHERE id = ?`
+      );
+      const insertCanonical = db.prepare(
+        `INSERT INTO job_positions (
+          title, department, min_experience_years, max_experience_years,
+          description, mandatory_skills, preferred_skills, is_active, display_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      );
+
+      for (const pos of DEFAULT_POSITIONS) {
+        const existing = findByTitle.get(pos.title) as { id: number } | undefined;
+        if (existing) {
+          updateCanonical.run(pos.title, pos.displayOrder, now, existing.id);
+        } else {
+          insertCanonical.run(
+            pos.title,
+            pos.department,
+            pos.minExp,
+            pos.maxExp,
+            pos.description,
+            JSON.stringify(pos.mandatorySkills),
+            JSON.stringify(pos.preferredSkills),
+            pos.displayOrder,
+            now,
+            now
+          );
+        }
+      }
+
+      // Preserve superseded legacy default positions in the DB for historical candidate records,
+      // deactivating them so the candidate form shows the exact 16 required active roles by default.
+      const deactivateLegacy = db.prepare(
+        `UPDATE job_positions
+         SET is_active = 0, display_order = 1000 + id, updated_at = ?
+         WHERE LOWER(TRIM(title)) = LOWER(?)`
+      );
+      for (const legacyTitle of LEGACY_SUPERSEDED_POSITION_TITLES) {
+        deactivateLegacy.run(now, legacyTitle);
+      }
+
+      // Keep any custom HR-added positions active right after the 16 core positions
+      db.prepare(
+        `UPDATE job_positions
+         SET display_order = 100 + id
+         WHERE display_order = 1000 AND is_active = 1`
+      ).run();
+
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)').run(now);
+    });
+    tx();
+  }
 }
 
 export function generateNextCandidateCode(db: Database.Database, date = new Date()): string {
@@ -377,21 +527,20 @@ export function logAudit(
   );
 }
 
-function seedInitialData(
-  db: Database.Database,
-  uploadDir: string,
-  seedSampleCandidates: boolean
-) {
+function seedInitialData(db: Database.Database) {
   const now = new Date().toISOString();
 
-  // Default settings
+  // Default system settings (inserted only if not already configured)
   const defaultSettings: [string, string][] = [
+    ['OLLAMA_ENABLED', process.env.OLLAMA_ENABLED ?? 'true'],
     ['OLLAMA_BASE_URL', process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'],
-    ['OLLAMA_MODEL', process.env.OLLAMA_MODEL || 'llama3.1:8b'],
-    ['OLLAMA_TIMEOUT_MS', process.env.OLLAMA_TIMEOUT_MS || '120000'],
+    ['OLLAMA_MODEL', process.env.OLLAMA_MODEL || 'qwen3:4b'],
+    ['OLLAMA_TIMEOUT_MS', process.env.OLLAMA_TIMEOUT_MS || '180000'],
+    ['OLLAMA_LAST_CONNECTED_AT', ''],
     ['AUTO_AI_ON_UPLOAD', 'true'],
     ['DUPLICATE_WARNING_ENABLED', 'true'],
     ['BACKUP_RETENTION_DAYS', '30'],
+    ['DATA_RETENTION_DAYS', '365'],
   ];
 
   const insertSetting = db.prepare(
@@ -401,67 +550,21 @@ function seedInitialData(
     insertSetting.run(k, v, now);
   }
 
-  // Seed default Admin & HR User if none exist
-  const userCount = (
-    db.prepare('SELECT COUNT(*) as c FROM hr_users').get() as { c: number }
-  ).c;
-
-  let adminId = 1;
-  let hrId = 2;
-
-  if (userCount === 0) {
-    const insertUser = db.prepare(
-      `INSERT INTO hr_users (full_name, email, password_hash, role, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?)`
-    );
-    const adminInfo = insertUser.run(
-      'Rohan Kulkarni',
-      'admin@ingrainarchitects.com',
-      hashPassword('IngrainAdmin@2026'),
-      'admin',
-      now,
-      now
-    );
-    adminId = Number(adminInfo.lastInsertRowid);
-
-    const hrInfo = insertUser.run(
-      'Meera Deshmukh',
-      'hr@ingrainarchitects.com',
-      hashPassword('HR@ingrain2026'),
-      'hr_user',
-      now,
-      now
-    );
-    hrId = Number(hrInfo.lastInsertRowid);
-  } else {
-    // Migrate existing databases that still have the previous default HR password
-    const existingHr = db
-      .prepare('SELECT id, password_hash FROM hr_users WHERE email = ?')
-      .get('hr@ingrainarchitects.com') as { id: number; password_hash: string } | undefined;
-    if (existingHr && verifyPassword('IngrainHR@2026', existingHr.password_hash)) {
-      db.prepare('UPDATE hr_users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
-        hashPassword('HR@ingrain2026'),
-        now,
-        existingHr.id
-      );
-    }
-  }
-
-  // Seed 10 initial INGRAIN Architects job positions
+  // Seed standard INGRAIN Architects job positions catalog if none exist.
+  // Fresh installations start with 0 candidates, 0 interviews, 0 AI analyses, and 0 hardcoded HR accounts.
   const posCount = (
     db.prepare('SELECT COUNT(*) as c FROM job_positions').get() as { c: number }
   ).c;
 
-  const positionIds = new Map<string, number>();
   if (posCount === 0) {
     const insertPos = db.prepare(
       `INSERT INTO job_positions (
         title, department, min_experience_years, max_experience_years,
-        description, mandatory_skills, preferred_skills, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        description, mandatory_skills, preferred_skills, is_active, display_order, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
     );
     for (const pos of DEFAULT_POSITIONS) {
-      const info = insertPos.run(
+      insertPos.run(
         pos.title,
         pos.department,
         pos.minExp,
@@ -469,557 +572,157 @@ function seedInitialData(
         pos.description,
         JSON.stringify(pos.mandatorySkills),
         JSON.stringify(pos.preferredSkills),
+        pos.displayOrder,
         now,
         now
       );
-      positionIds.set(pos.title, Number(info.lastInsertRowid));
     }
-  } else {
-    const existing = db.prepare('SELECT id, title FROM job_positions').all() as {
-      id: number;
-      title: string;
-    }[];
-    existing.forEach((p) => positionIds.set(p.title, p.id));
+  }
+}
+
+/**
+ * Signatures of legacy pilot demo records created by pre-production builds.
+ * Used strictly by the administrator-confirmed demo cleanup migration so
+ * genuine production candidate records are never affected.
+ */
+const LEGACY_DEMO_CANDIDATE_EMAILS = new Set([
+  'ananya.deshpande@archmail.in',
+  'siddhesh.patil.pm@gmail.com',
+  'riya.chatterjee.id@gmail.com',
+  'karan.malhotra.arch@outlook.com',
+  'prashant.jadhav.cad@gmail.com',
+  'sneha.iyer.qs@gmail.com',
+  'vikram.joshi.arch@gmail.com',
+  'neha.sawant.bd@gmail.com',
+]);
+
+const LEGACY_DEMO_CANDIDATE_NAMES = new Set([
+  'ananya deshpande',
+  'siddheshwar patil',
+  'riya chatterjee',
+  'karan malhotra',
+  'prashant jadhav',
+  'sneha iyer',
+  'vikramaditya joshi',
+  'neha sawant',
+]);
+
+export function previewLegacyDemoData(db: Database.Database) {
+  const allCandidates = db
+    .prepare(
+      `SELECT id, candidate_code, full_name, email, created_at
+       FROM candidates ORDER BY id ASC`
+    )
+    .all() as {
+    id: number;
+    candidate_code: string;
+    full_name: string;
+    email: string;
+    created_at: string;
+  }[];
+
+  const demoCandidates = allCandidates.filter((c) => {
+    const email = (c.email || '').trim().toLowerCase();
+    const name = (c.full_name || '').trim().toLowerCase();
+    return LEGACY_DEMO_CANDIDATE_EMAILS.has(email) && LEGACY_DEMO_CANDIDATE_NAMES.has(name);
+  });
+
+  const allUsers = db
+    .prepare(`SELECT id, full_name, email, role FROM hr_users ORDER BY id ASC`)
+    .all() as { id: number; full_name: string; email: string; role: 'admin' | 'hr_user' }[];
+
+  const demoUsers = allUsers.filter(
+    (u) =>
+      (u.email === 'admin@ingrainarchitects.com' && u.full_name === 'Rohan Kulkarni') ||
+      (u.email === 'hr@ingrainarchitects.com' && u.full_name === 'Meera Deshmukh')
+  );
+
+  return {
+    candidateCount: demoCandidates.length,
+    candidates: demoCandidates.map((c) => ({
+      id: c.id,
+      candidateCode: c.candidate_code,
+      fullName: c.full_name,
+      email: c.email,
+      submittedAt: c.created_at,
+    })),
+    demoUserCount: demoUsers.length,
+    demoUsers: demoUsers.map((u) => ({
+      id: u.id,
+      fullName: u.full_name,
+      email: u.email,
+      role: u.role,
+    })),
+    genuineCandidatesPreserved: allCandidates.length - demoCandidates.length,
+  };
+}
+
+/**
+ * Deletes ONLY confirmed legacy pilot demo candidate records and their
+ * demo document files. Preserves all genuine candidate records, production
+ * uploads, interviews, and full audit history.
+ */
+export function executeLegacyDemoCleanup(params: {
+  db: Database.Database;
+  uploadDir: string;
+  actor: { id: number | null; fullName: string; role: string };
+  ipAddress?: string;
+}): { deletedCandidates: number; deletedFiles: number; preservedCandidates: number } {
+  const preview = previewLegacyDemoData(params.db);
+  const demoIds = preview.candidates.map((c) => c.id);
+
+  if (demoIds.length === 0) {
+    return {
+      deletedCandidates: 0,
+      deletedFiles: 0,
+      preservedCandidates: preview.genuineCandidatesPreserved,
+    };
   }
 
-  // Seed initial realistic pilot applications ONLY on a brand-new empty DB
-  const candCount = (
-    db.prepare('SELECT COUNT(*) as c FROM candidates').get() as { c: number }
-  ).c;
+  const placeholders = demoIds.map(() => '?').join(',');
+  const docRows = params.db
+    .prepare(
+      `SELECT stored_filename FROM candidate_documents WHERE candidate_id IN (${placeholders})`
+    )
+    .all(...demoIds) as { stored_filename: string }[];
 
-  if (candCount === 0 && seedSampleCandidates) {
-    const today = new Date();
-    const daysAgo = (d: number) => {
-      const dt = new Date(today.getTime() - d * 86400000);
-      return dt.toISOString();
-    };
-    const daysAhead = (d: number, hour: number) => {
-      const dt = new Date(today.getTime() + d * 86400000);
-      dt.setHours(hour, 30, 0, 0);
-      return dt.toISOString();
-    };
+  const tx = params.db.transaction(() => {
+    params.db
+      .prepare(`DELETE FROM candidates WHERE id IN (${placeholders})`)
+      .run(...demoIds);
 
-    const seedEntries = [
-      {
-        fullName: 'Ananya Deshpande',
-        position: 'Senior Architect',
-        city: 'Mumbai',
-        state: 'Maharashtra',
-        pinCode: '400050',
-        mobile: '9820411820',
-        email: 'ananya.deshpande@archmail.in',
-        expYears: 6,
-        expMonths: 4,
-        currentSalary: 92000,
-        expectedSalary: 115000,
-        noticePeriod: '30 Days',
-        portfolioLink: 'https://www.behance.net/ananya-deshpande-arch',
-        status: 'Interview Scheduled',
-        submittedAt: daysAgo(2),
-        notes: 'Strong residential high-rise & IGBC green building background in Mumbai MMR.',
-        hrRemarks: 'Portfolio demonstrates solid GFC detailing and BMC approval coordination.',
-        resumeLines: [
-          'ANANYA DESHPANDE — SENIOR ARCHITECT (COA Registered)',
-          'Location: Bandra West, Mumbai, Maharashtra 400050 | Mobile: +91 98204 11820',
-          'Email: ananya.deshpande@archmail.in',
-          'PROFESSIONAL SUMMARY',
-          'Senior Architect with 6.3 years of experience leading mixed-use and residential towers in Mumbai.',
-          'EMPLOYMENT HISTORY',
-          'Senior Architect, Studio Vastushilp Associates, Mumbai (2022 - Present)',
-          '- Led architectural GFC packages and Revit BIM coordination for 32-storey residential tower.',
-          '- Coordinated municipal DCR 2034 compliance, fire NOC, and structural consultants.',
-          'Project Architect, Kalpak Design Studio, Pune (2020 - 2022)',
-          '- Designed institutional campus blocks and prepared tender drawings for 1.8 lakh sq.ft.',
-          'EDUCATION: B.Arch, Sir J.J. College of Architecture, Mumbai (2019)',
-          'SKILLS & SOFTWARE: AutoCAD, Revit BIM, SketchUp, Lumion, Adobe Photoshop, NBC & DCPR 2034',
-          'CERTIFICATIONS: COA Registered Architect, IGBC Accredited Professional',
-        ],
-        interview: {
-          type: 'Physical',
-          scheduledAt: daysAhead(2, 11),
-          interviewer: 'Ar. Siddharth Rao (Principal Architect)',
-          remarks: 'Bring printed A3 GFC working drawing sheet sample.',
-        },
-        aiAnalysis: {
-          status: 'Completed',
-          summary:
-            'Ananya Deshpande is a COA-registered Senior Architect with over 6 years of experience across Mumbai and Pune architectural practices. Her resume documents end-to-end leadership on high-rise residential GFC packages, Revit BIM coordination, and DCPR 2034 municipal compliance at Studio Vastushilp Associates, following institutional project delivery at Kalpak Design Studio. Holding a B.Arch from Sir J.J. College of Architecture and IGBC AP certification, her documented technical proficiencies align with the Senior Architect role requirements. HR should verify project team size and direct client presentation scope during the scheduled interview.',
-          extracted: {
-            candidateName: 'Ananya Deshpande',
-            currentJobTitle: 'Senior Architect',
-            totalExperience: '6.3 years',
-            previousCompanies: ['Studio Vastushilp Associates', 'Kalpak Design Studio'],
-            education: ['B.Arch, Sir J.J. College of Architecture, Mumbai (2019)'],
-            qualifications: ['B.Arch', 'COA Registered Architect'],
-            technicalSkills: ['GFC Working Drawings', 'DCPR 2034 Compliance', 'Consultant Coordination', 'Tender Drawings'],
-            softwareKnowledge: ['AutoCAD', 'Revit BIM', 'SketchUp', 'Lumion', 'Adobe Photoshop'],
-            relevantProjectExperience: [
-              '32-storey residential tower GFC and Revit BIM coordination',
-              '1.8 lakh sq.ft institutional campus tender package',
-            ],
-            employmentHistory: [
-              'Senior Architect — Studio Vastushilp Associates (2022–Present)',
-              'Project Architect — Kalpak Design Studio (2020–2022)',
-            ],
-            certifications: ['COA Registration', 'IGBC Accredited Professional'],
-          },
-          jobRelevant:
-            'Directly matches Senior Architect responsibilities in leading studio documentation, Revit BIM workflows, statutory NBC/DCPR coordination, and multi-consultant management.',
-          strengths: [
-            'Documented Revit BIM and GFC package ownership on high-rise towers.',
-            'Direct familiarity with Mumbai DCPR 2034 statutory approvals.',
-            'Holds both COA registration and IGBC Accredited Professional credential.',
-          ],
-          verification: [
-            'Confirm size of junior architect team directly supervised at Studio Vastushilp.',
-            'Verify brief 2019–2020 post-graduation internship or early work timeline.',
-            'Confirm current monthly gross payslip and exact 30-day notice buy-out flexibility.',
-          ],
-          questions: [
-            'Walk us through a complex DCPR 2034 compliance challenge you resolved on the 32-storey tower.',
-            'How do you structure Revit BIM clash detection reviews with structural and MEP consultants?',
-            'What QA/QC checklist do you enforce before releasing GFC drawings to site?',
-            'Describe a time a site constraint forced a major design revision during construction.',
-            'How did IGBC sustainability requirements influence facade and material specifications on your projects?',
-            'How do you mentor junior architects on detailing standards and timelines?',
-          ],
-        },
+    logAudit(params.db, {
+      userId: params.actor.id,
+      userName: params.actor.fullName,
+      userRole: params.actor.role,
+      action: 'DEMO_DATA_CLEANUP',
+      entityType: 'database_migration',
+      details: {
+        deletedCandidateIds: demoIds,
+        deletedCandidateCodes: preview.candidates.map((c) => c.candidateCode),
+        preservedCandidates: preview.genuineCandidatesPreserved,
       },
-      {
-        fullName: 'Siddheshwar Patil',
-        position: 'Project Manager',
-        city: 'Pune',
-        state: 'Maharashtra',
-        pinCode: '411004',
-        mobile: '9765432109',
-        email: 'siddhesh.patil.pm@gmail.com',
-        expYears: 8,
-        expMonths: 6,
-        currentSalary: 105000,
-        expectedSalary: 125000,
-        noticePeriod: '45 Days',
-        portfolioLink: '',
-        status: 'Shortlisted',
-        submittedAt: daysAgo(5),
-        notes: 'Managed commercial fit-outs and RCC commercial towers in Pune & Navi Mumbai.',
-        hrRemarks: 'Shortlisted after initial telephonic screening; ready for technical round.',
-        resumeLines: [
-          'SIDDHESHWAR PATIL — PROJECT MANAGER (CIVIL & ARCHITECTURE EXECUTION)',
-          'Location: Shivajinagar, Pune, Maharashtra 411004 | Phone: +91 97654 32109',
-          'Email: siddhesh.patil.pm@gmail.com',
-          'EXPERIENCE: 8.5 Years in site execution, contractor billing, and Primavera scheduling.',
-          'Project Manager, Horizon Buildcon Pvt. Ltd., Pune (2021 - Present)',
-          '- Managed 2.4 lakh sq.ft commercial IT office building delivery and vendor billing reconciliation.',
-          'Assistant Project Manager, Sahyadri Infra Developers, Navi Mumbai (2018 - 2021)',
-          '- Supervised QA/QC checklists, RERA milestone reporting, and MEP coordination.',
-          'EDUCATION: B.E. Civil Engineering, COEP Pune (2017)',
-          'TOOLS: Primavera P6, MS Project, AutoCAD, MS Excel, SAP MM',
-        ],
-        aiAnalysis: {
-          status: 'Completed',
-          summary:
-            'Siddheshwar Patil brings 8.5 years of civil and commercial project management experience across Pune and Navi Mumbai. Currently a Project Manager at Horizon Buildcon Pvt. Ltd., he oversees delivery of a 2.4 lakh sq.ft commercial development, contractor billing reconciliation, and Primavera P6 scheduling. Previously at Sahyadri Infra Developers, he handled QA/QC inspections and RERA milestone compliance. With a B.E. in Civil Engineering from COEP Pune, his execution credentials align well with INGRAIN Architects Project Manager scope.',
-          extracted: {
-            candidateName: 'Siddheshwar Patil',
-            currentJobTitle: 'Project Manager',
-            totalExperience: '8.5 years',
-            previousCompanies: ['Horizon Buildcon Pvt. Ltd.', 'Sahyadri Infra Developers'],
-            education: ['B.E. Civil Engineering, COEP Pune (2017)'],
-            qualifications: ['B.E. Civil Engineering'],
-            technicalSkills: ['Site Execution', 'Billing & Reconciliation', 'QA/QC Inspections', 'RERA Reporting'],
-            softwareKnowledge: ['Primavera P6', 'MS Project', 'AutoCAD', 'MS Excel', 'SAP MM'],
-            relevantProjectExperience: ['2.4 lakh sq.ft commercial IT office building delivery'],
-            employmentHistory: [
-              'Project Manager — Horizon Buildcon Pvt. Ltd. (2021–Present)',
-              'Assistant Project Manager — Sahyadri Infra Developers (2018–2021)',
-            ],
-            certifications: [],
-          },
-          jobRelevant:
-            'Strong match on site execution, contractor billing reconciliation, Primavera P6 scheduling, and RERA compliance required for INGRAIN construction oversight.',
-          strengths: [
-            'Proven ownership of a 2.4 lakh sq.ft commercial build schedule and billing.',
-            'Hands-on Primavera P6 and MS Project tracking experience.',
-            'Familiarity with RERA compliance and multi-vendor site coordination.',
-          ],
-          verification: [
-            'Verify whether candidate is open to relocating or travelling frequently to Mumbai sites.',
-            'Check 2017–2018 initial career period after B.E. graduation.',
-            'Confirm whether PMP or formal contract administration certification is held.',
-          ],
-          questions: [
-            'How do you reconcile contractor RA bills when site measurements diverge from BOQ estimates?',
-            'Share an example of recovering a delayed critical-path milestone using Primavera P6.',
-            'How do you bridge architectural design intent with on-site contractor value engineering?',
-            'What QA/QC documentation protocol do you establish for finishing works?',
-            'How do you manage client progress reporting when material procurement slips?',
-          ],
-        },
-      },
-      {
-        fullName: 'Riya Chatterjee',
-        position: 'Interior Designer',
-        city: 'Thane',
-        state: 'Maharashtra',
-        pinCode: '400607',
-        mobile: '9819204561',
-        email: 'riya.chatterjee.id@gmail.com',
-        expYears: 3,
-        expMonths: 8,
-        currentSalary: 52000,
-        expectedSalary: 68000,
-        noticePeriod: '15 Days',
-        portfolioLink: 'https://www.behance.net/riya-interiors',
-        status: 'Selected',
-        submittedAt: daysAgo(12),
-        notes: 'Hospitality and boutique commercial interior specialist.',
-        hrRemarks: 'Final studio panel approved offer terms; preparing offer letter.',
-        resumeLines: [
-          'RIYA CHATTERJEE — INTERIOR DESIGNER',
-          'Thane West, Maharashtra 400607 | +91 98192 04561 | riya.chatterjee.id@gmail.com',
-          'EXPERIENCE: 3 years 8 months in luxury residential and boutique commercial interiors.',
-          'Interior Designer, Atelier Kora Design, Mumbai (2023 - Present)',
-          '- Created bespoke millwork/joinery details, lighting layouts, and BOQs for 6 turnkey projects.',
-          'Junior Interior Designer, Studio Forma, Thane (2022 - 2023)',
-          'EDUCATION: B.Des Interior Design, Rachana Sansad, Mumbai (2022)',
-          'SOFTWARE: AutoCAD, SketchUp, 3ds Max, V-Ray, Corona Renderer, Photoshop',
-        ],
-        interview: {
-          type: 'Video Call',
-          scheduledAt: daysAgo(3),
-          interviewer: 'Ar. Nidhi Shah (Head of Interiors)',
-          remarks: 'Portfolio walkthrough and joinery detailing assessment.',
-          feedback: 'Exceptional material sensibility, clean AutoCAD joinery details, clear communication.',
-          outcome: 'Completed',
-        },
-      },
-      {
-        fullName: 'Karan Malhotra',
-        position: 'Junior Architect',
-        city: 'Mumbai',
-        state: 'Maharashtra',
-        pinCode: '400053',
-        mobile: '9833019482',
-        email: 'karan.malhotra.arch@outlook.com',
-        expYears: 1,
-        expMonths: 6,
-        currentSalary: 32000,
-        expectedSalary: 42000,
-        noticePeriod: 'Immediate Joining',
-        portfolioLink: 'https://drive.google.com/drive/folders/karan-arch-portfolio',
-        status: 'New',
-        submittedAt: daysAgo(0),
-        notes: 'Fresh studio experience in residential interiors and GFC drafting.',
-        hrRemarks: '',
-        resumeLines: [
-          'KARAN MALHOTRA — JUNIOR ARCHITECT',
-          'Andheri West, Mumbai 400053 | +91 98330 19482 | karan.malhotra.arch@outlook.com',
-          'EXPERIENCE: 1.5 Years',
-          'Junior Architect, Morpho Design Collective, Mumbai (2025 - Present)',
-          '- Assisted in working drawings, toilet & staircase detailing, and 3D SketchUp models.',
-          'Architectural Intern, Studio Linear, Ahmedabad (2024)',
-          'EDUCATION: B.Arch, Rizvi College of Architecture, Mumbai (2025)',
-          'SOFTWARE: AutoCAD, Revit, SketchUp, Lumion, Enscape, Adobe InDesign',
-        ],
-      },
-      {
-        fullName: 'Prashant Jadhav',
-        position: 'Draftsman',
-        city: 'Navi Mumbai',
-        state: 'Maharashtra',
-        pinCode: '400703',
-        mobile: '9867541122',
-        email: 'prashant.jadhav.cad@gmail.com',
-        expYears: 5,
-        expMonths: 0,
-        currentSalary: 45000,
-        expectedSalary: 56000,
-        noticePeriod: '30 Days',
-        portfolioLink: '',
-        status: 'HR Screening',
-        submittedAt: daysAgo(1),
-        notes: 'Extensive AutoCAD municipal submission and GFC working drawing experience.',
-        hrRemarks: 'Checking AutoCAD test availability for Thursday.',
-        resumeLines: [
-          'PRASHANT JADHAV — SENIOR ARCHITECTURAL DRAFTSMAN',
-          'Vashi, Navi Mumbai 400703 | +91 98675 41122',
-          'EXPERIENCE: 5 Years in Architectural CAD Documentation',
-          'CAD Draftsman, Deshmukh & Associates, Navi Mumbai (2021 - Present)',
-          '- Prepared CIDCO municipal approval drawings, working drawings, and electrical/plumbing layouts.',
-          'EDUCATION: Diploma in Architectural Assistantship, MSBTE (2020)',
-          'SKILLS: AutoCAD 2D, Revit Architecture, Layer Management, Plotting Standards',
-        ],
-      },
-      {
-        fullName: 'Sneha Iyer',
-        position: 'Tender Executive',
-        city: 'Mumbai',
-        state: 'Maharashtra',
-        pinCode: '400028',
-        mobile: '9920876543',
-        email: 'sneha.iyer.qs@gmail.com',
-        expYears: 4,
-        expMonths: 2,
-        currentSalary: 58000,
-        expectedSalary: 72000,
-        noticePeriod: '30 Days',
-        portfolioLink: '',
-        status: 'Hired',
-        submittedAt: daysAgo(28),
-        notes: 'Joined Contracts & Tendering desk after successful rate analysis assessment.',
-        hrRemarks: 'Joined on 2nd of this month. Onboarding complete.',
-        resumeLines: [
-          'SNEHA IYER — QUANTITY SURVEYOR & TENDER EXECUTIVE',
-          'Dadar West, Mumbai 400028 | +91 99208 76543',
-          'EXPERIENCE: 4.2 Years in BOQ estimation, rate analysis, and CPWD e-tendering.',
-          'Tender Executive, Apex PMC Consultants, Mumbai (2022 - 2026)',
-          'EDUCATION: B.Tech Civil Engineering, VJTI Mumbai (2022)',
-          'SKILLS: BOQ Preparation, Rate Analysis, AutoCAD Takeoff, MS Excel, E-Tendering',
-        ],
-      },
-      {
-        fullName: 'Vikramaditya Joshi',
-        position: 'Associate Architect',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        pinCode: '560038',
-        mobile: '9845123490',
-        email: 'vikram.joshi.arch@gmail.com',
-        expYears: 10,
-        expMonths: 3,
-        currentSalary: 145000,
-        expectedSalary: 175000,
-        noticePeriod: '60 Days',
-        portfolioLink: 'https://vikramjoshi-architecture.in',
-        status: 'Interview Scheduled',
-        submittedAt: daysAgo(8),
-        notes: 'Open to relocating back to Mumbai. Led commercial campuses up to 6 lakh sq.ft.',
-        hrRemarks: 'Principal review scheduled via Video Call.',
-        resumeLines: [
-          'VIKRAMADITYA JOSHI — ASSOCIATE ARCHITECT',
-          'Indiranagar, Bengaluru 560038 | +91 98451 23490 | vikram.joshi.arch@gmail.com',
-          'EXPERIENCE: 10+ Years in commercial, civic, and mixed-use architecture.',
-          'Associate Architect, Studio Meridian, Bengaluru (2020 - Present)',
-          '- Managed 14-member design team across 6 lakh sq.ft commercial tech campus.',
-          'Senior Architect, Urban Frame Architects, Mumbai (2016 - 2020)',
-          'EDUCATION: M.Arch Urban Design, CEPT University (2016) | B.Arch, Rachana Sansad (2014)',
-          'SKILLS: Studio Leadership, BIM Strategy, Rhino 3D, Revit, Contract Administration',
-        ],
-        interview: {
-          type: 'Video Call',
-          scheduledAt: daysAhead(1, 15),
-          interviewer: 'Ar. Siddharth Rao & Rohan Kulkarni',
-          remarks: 'Leadership & studio operations round.',
-        },
-      },
-      {
-        fullName: 'Neha Sawant',
-        position: 'Business Development Manager',
-        city: 'Mumbai',
-        state: 'Maharashtra',
-        pinCode: '400013',
-        mobile: '9821556789',
-        email: 'neha.sawant.bd@gmail.com',
-        expYears: 5,
-        expMonths: 9,
-        currentSalary: 78000,
-        expectedSalary: 95000,
-        noticePeriod: '30 Days',
-        portfolioLink: '',
-        status: 'Shortlisted',
-        submittedAt: daysAgo(35),
-        notes: 'Strong developer network across Mumbai & Pune real estate firms.',
-        hrRemarks: 'Shortlisted by management for pitch presentation round.',
-        resumeLines: [
-          'NEHA SAWANT — BUSINESS DEVELOPMENT MANAGER (ARCHITECTURE & DESIGN)',
-          'Lower Parel, Mumbai 400013 | +91 98215 556789',
-          'EXPERIENCE: 5.75 Years in B2B design consultancy sales and RFP proposals.',
-          'BD Manager, DesignEdge Consultants, Mumbai (2022 - Present)',
-          'EDUCATION: MBA Marketing, NMIMS Mumbai (2020)',
-          'SKILLS: Client Acquisition, RFP Responses, Commercial Real Estate Network, CRM',
-        ],
-      },
-    ];
-
-    const tx = db.transaction(() => {
-      for (const item of seedEntries) {
-        const positionId = positionIds.get(item.position) || 1;
-        const code = generateNextCandidateCode(db, new Date(item.submittedAt));
-        const normMobile = normalizeIndianMobile(item.mobile);
-
-        const candInfo = db
-          .prepare(
-            `INSERT INTO candidates (
-              candidate_code, full_name, normalized_mobile, contact_number, email,
-              city, state, pin_code, total_experience_years, total_experience_months,
-              current_monthly_salary_inr, expected_monthly_salary_inr,
-              notice_period, custom_notice_period, portfolio_link, additional_notes,
-              consent_given, consent_timestamp, source, is_draft, is_archived,
-              created_by_user_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 1, ?, 'hr_entry', 0, 0, ?, ?, ?)`
-          )
-          .run(
-            code,
-            item.fullName,
-            normMobile,
-            item.mobile,
-            item.email,
-            item.city,
-            item.state,
-            item.pinCode,
-            item.expYears,
-            item.expMonths,
-            item.currentSalary,
-            item.expectedSalary,
-            item.noticePeriod,
-            item.portfolioLink,
-            item.notes,
-            item.submittedAt,
-            hrId,
-            item.submittedAt,
-            item.submittedAt
-          );
-        const candidateId = Number(candInfo.lastInsertRowid);
-
-        const appInfo = db
-          .prepare(
-            `INSERT INTO applications (
-              candidate_id, position_id, status, internal_hr_remarks, submitted_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            candidateId,
-            positionId,
-            item.status,
-            item.hrRemarks,
-            item.submittedAt,
-            item.submittedAt
-          );
-        const applicationId = Number(appInfo.lastInsertRowid);
-
-        // Status history
-        db.prepare(
-          `INSERT INTO candidate_status_history (
-            candidate_id, application_id, previous_status, new_status,
-            changed_by_user_id, changed_by_name, remarks, changed_at
-          ) VALUES (?, ?, NULL, 'New', ?, 'Meera Deshmukh', 'Application registered in iResume', ?)`
-        ).run(candidateId, applicationId, hrId, item.submittedAt);
-
-        if (item.status !== 'New') {
-          db.prepare(
-            `INSERT INTO candidate_status_history (
-              candidate_id, application_id, previous_status, new_status,
-              changed_by_user_id, changed_by_name, remarks, changed_at
-            ) VALUES (?, ?, 'New', ?, ?, 'Rohan Kulkarni', ?, ?)`
-          ).run(
-            candidateId,
-            applicationId,
-            item.status,
-            adminId,
-            item.hrRemarks || `Moved to ${item.status}`,
-            item.submittedAt
-          );
-        }
-
-        // Write real PDF resume to protected storage/uploads
-        const pdfBuffer = buildSimplePdfBuffer(item.resumeLines);
-        const storedFilename = `${crypto.randomUUID()}.pdf`;
-        fs.writeFileSync(path.join(uploadDir, storedFilename), pdfBuffer);
-        const hash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
-        const originalFilename = `${item.fullName.replace(/\s+/g, '_')}_Resume.pdf`;
-        const extractedText = item.resumeLines.join('\n');
-
-        const docInfo = db
-          .prepare(
-            `INSERT INTO candidate_documents (
-              candidate_id, doc_type, original_filename, stored_filename, mime_type,
-              size_bytes, sha256_hash, extracted_text, extraction_status, uploaded_by_user_id, uploaded_at
-            ) VALUES (?, 'resume', ?, ?, 'application/pdf', ?, ?, ?, 'completed', ?, ?)`
-          )
-          .run(
-            candidateId,
-            originalFilename,
-            storedFilename,
-            pdfBuffer.length,
-            hash,
-            extractedText,
-            hrId,
-            item.submittedAt
-          );
-        const documentId = Number(docInfo.lastInsertRowid);
-
-        if (item.aiAnalysis) {
-          db.prepare(
-            `INSERT INTO resume_ai_analyses (
-              candidate_id, application_id, document_id, status, model_name, ollama_base_url,
-              professional_summary, extracted_info_json, job_relevant_experience,
-              key_strengths_json, verification_items_json, interview_questions_json,
-              discrepancies_json, ai_limitations_note, attempts, created_at, completed_at, updated_at
-            ) VALUES (?, ?, ?, 'Completed', 'llama3.1:8b', 'http://127.0.0.1:11434', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
-          ).run(
-            candidateId,
-            applicationId,
-            documentId,
-            item.aiAnalysis.summary,
-            JSON.stringify(item.aiAnalysis.extracted),
-            item.aiAnalysis.jobRelevant,
-            JSON.stringify(item.aiAnalysis.strengths),
-            JSON.stringify(item.aiAnalysis.verification),
-            JSON.stringify(item.aiAnalysis.questions),
-            JSON.stringify([
-              {
-                field: 'Candidate Name',
-                submittedValue: item.fullName,
-                resumeValue: item.aiAnalysis.extracted.candidateName,
-                status: 'match',
-                note: 'Name matches submitted application.',
-              },
-              {
-                field: 'Total Work Experience',
-                submittedValue: `${item.expYears} yrs ${item.expMonths} mos`,
-                resumeValue: item.aiAnalysis.extracted.totalExperience,
-                status: 'match',
-                note: 'Submitted experience aligns closely with resume.',
-              },
-            ]),
-            'AI output is generated strictly as a recruitment decision-support aid using local Ollama. Extracted facts reflect text found in the uploaded resume; interpretations require HR verification. No automated rejection, shortlisting, or hiring decision has been made.',
-            item.submittedAt,
-            item.submittedAt,
-            item.submittedAt
-          );
-        }
-
-        if (item.interview) {
-          db.prepare(
-            `INSERT INTO interviews (
-              candidate_id, application_id, interview_type, scheduled_at, interviewer_name,
-              remarks, feedback, outcome, is_followup, created_by_user_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
-          ).run(
-            candidateId,
-            applicationId,
-            item.interview.type,
-            item.interview.scheduledAt,
-            item.interview.interviewer,
-            item.interview.remarks,
-            item.interview.feedback || '',
-            item.interview.outcome || 'Scheduled',
-            adminId,
-            item.submittedAt,
-            item.submittedAt
-          );
-        }
-      }
-
-      logAudit(db, {
-        userId: adminId,
-        userName: 'Rohan Kulkarni',
-        userRole: 'admin',
-        action: 'SYSTEM_INITIALIZED',
-        entityType: 'system',
-        details: { positionsSeeded: DEFAULT_POSITIONS.length, pilotCandidates: seedEntries.length },
-      });
+      ipAddress: params.ipAddress,
     });
-    tx();
+  });
+  tx();
+
+  let deletedFiles = 0;
+  for (const row of docRows) {
+    const filePath = path.join(params.uploadDir, path.basename(row.stored_filename));
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
+        deletedFiles += 1;
+      } catch {
+        // Non-fatal file cleanup failure
+      }
+    }
   }
+
+  return {
+    deletedCandidates: demoIds.length,
+    deletedFiles,
+    preservedCandidates: preview.genuineCandidatesPreserved,
+  };
 }

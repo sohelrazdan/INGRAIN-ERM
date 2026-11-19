@@ -13,7 +13,13 @@ import {
   verifyPassword,
 } from './auth';
 import { createSystemBackup, listSystemBackups } from './backup';
-import { generateNextCandidateCode, initializeDatabase, logAudit } from './db';
+import {
+  executeLegacyDemoCleanup,
+  generateNextCandidateCode,
+  initializeDatabase,
+  logAudit,
+  previewLegacyDemoData,
+} from './db';
 import {
   buildReportTable,
   generateCsv,
@@ -22,7 +28,11 @@ import {
 } from './exports';
 import { extractDocumentText } from './extractor';
 import { StructuredLogger } from './logger';
-import { AiAnalysisWorker, testOllamaConnection } from './ollama';
+import {
+  AiAnalysisWorker,
+  runSampleResumeAnalysisTest,
+  testOllamaConnection,
+} from './ollama';
 import {
   APPLICATION_STATUSES,
   INTERVIEW_OUTCOMES,
@@ -109,7 +119,7 @@ export function createApp(options: CreateAppOptions) {
   const db = initializeDatabase({
     dbPath: options.dbPath,
     uploadDir: options.uploadDir,
-    seedSampleCandidates: options.seedSampleCandidates ?? true,
+    seedSampleCandidates: options.seedSampleCandidates ?? false,
   });
 
   const aiWorker = new AiAnalysisWorker(db, logger);
@@ -415,7 +425,80 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  // ==================== AUTHENTICATION ====================
+  // ==================== AUTHENTICATION & INITIAL SETUP ====================
+  app.get('/api/auth/setup-status', (_req, res) => {
+    const row = db.prepare('SELECT COUNT(*) AS cnt FROM hr_users').get() as { cnt: number };
+    res.json({ needsInitialSetup: row.cnt === 0 });
+  });
+
+  app.post('/api/auth/setup-admin', loginRateLimiter, (req, res) => {
+    const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM hr_users').get() as { cnt: number };
+    if (countRow.cnt > 0) {
+      res.status(403).json({
+        error: 'Initial administrator setup has already been completed. Please sign in.',
+      });
+      return;
+    }
+
+    const fullName = String(req.body?.fullName || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+
+    if (fullName.length < 2) {
+      res.status(400).json({ error: 'Administrator full name is required.' });
+      return;
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Enter a valid work email address.' });
+      return;
+    }
+    if (password.length < 8) {
+      res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const info = db
+      .prepare(
+        `INSERT INTO hr_users (full_name, email, password_hash, role, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, 'admin', 1, ?, ?)`
+      )
+      .run(fullName, email, hashPassword(password), now, now);
+
+    const authUser = {
+      id: Number(info.lastInsertRowid),
+      fullName,
+      email,
+      role: 'admin' as const,
+    };
+    const token = signAuthToken(authUser, options.jwtSecret);
+
+    const isHttps =
+      req.secure ||
+      req.headers['x-forwarded-proto'] === 'https' ||
+      Boolean(options.cookieSecure);
+
+    res.cookie(SESSION_COOKIE_NAME, token, {
+      httpOnly: true,
+      sameSite: isHttps ? 'none' : 'lax',
+      secure: isHttps,
+      maxAge: 12 * 60 * 60 * 1000,
+    });
+
+    logAudit(db, {
+      userId: authUser.id,
+      userName: authUser.fullName,
+      userRole: authUser.role,
+      action: 'INITIAL_ADMIN_SETUP',
+      entityType: 'hr_user',
+      entityId: authUser.id,
+      details: { email: authUser.email },
+      ipAddress: getClientIp(req),
+    });
+
+    res.status(201).json({ user: authUser, token });
+  });
+
   app.post('/api/auth/login', loginRateLimiter, (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
@@ -554,8 +637,8 @@ export function createApp(options: CreateAppOptions) {
   app.get('/api/public/positions', (_req, res) => {
     const rows = db
       .prepare(
-        `SELECT id, title, department, min_experience_years, max_experience_years, description
-         FROM job_positions WHERE is_active = 1 ORDER BY title ASC`
+        `SELECT id, title, department, min_experience_years, max_experience_years, description, display_order
+         FROM job_positions WHERE is_active = 1 ORDER BY display_order ASC, id ASC`
       )
       .all() as Record<string, unknown>[];
 
@@ -567,6 +650,7 @@ export function createApp(options: CreateAppOptions) {
         minExperienceYears: Number(r.min_experience_years),
         maxExperienceYears: r.max_experience_years !== null ? Number(r.max_experience_years) : null,
         description: String(r.description),
+        displayOrder: Number(r.display_order ?? 1000),
       })),
     });
   });
@@ -628,16 +712,20 @@ export function createApp(options: CreateAppOptions) {
     // Ensure position exists (for draft, fall back to first active position if not selected)
     let positionId = payload.positionId;
     if (isDraft && (!positionId || positionId <= 0)) {
-      const firstPos = db.prepare('SELECT id FROM job_positions ORDER BY id ASC LIMIT 1').get() as
-        | { id: number }
-        | undefined;
+      const firstPos = db
+        .prepare('SELECT id FROM job_positions ORDER BY is_active DESC, display_order ASC, id ASC LIMIT 1')
+        .get() as { id: number } | undefined;
       positionId = firstPos?.id || 1;
     }
-    const position = db.prepare('SELECT id, title FROM job_positions WHERE id = ?').get(positionId) as
-      | { id: number; title: string }
-      | undefined;
+    const position = db
+      .prepare('SELECT id, title, is_active FROM job_positions WHERE id = ?')
+      .get(positionId) as { id: number; title: string; is_active: number } | undefined;
     if (!position) {
       res.status(400).json({ error: 'Selected job position was not found.' });
+      return;
+    }
+    if (source === 'self_submission' && !position.is_active) {
+      res.status(400).json({ error: 'Selected job position is currently inactive.' });
       return;
     }
 
@@ -816,7 +904,8 @@ export function createApp(options: CreateAppOptions) {
         uploadedByUserId: actorId,
       });
 
-      const autoAi = aiWorker.getSetting('AUTO_AI_ON_UPLOAD', 'true') === 'true';
+      const autoAi =
+        aiWorker.isOllamaEnabled() && aiWorker.getSetting('AUTO_AI_ON_UPLOAD', 'true') === 'true';
       if (!isDraft && autoAi) {
         analysisId = aiWorker.enqueueAnalysis({
           candidateId,
@@ -996,6 +1085,11 @@ export function createApp(options: CreateAppOptions) {
   });
 
   // ==================== JOB POSITIONS ====================
+  const normalizePositionTitle = (raw: unknown) =>
+    String(raw || '')
+      .trim()
+      .replace(/\s+/g, ' ');
+
   app.get('/api/positions', requireAuth, (_req, res) => {
     const rows = db
       .prepare(
@@ -1003,7 +1097,7 @@ export function createApp(options: CreateAppOptions) {
           (SELECT COUNT(*) FROM applications a JOIN candidates c ON c.id = a.candidate_id
            WHERE a.position_id = p.id AND c.is_archived = 0 AND c.is_draft = 0) AS candidate_count
          FROM job_positions p
-         ORDER BY p.is_active DESC, p.title ASC`
+         ORDER BY p.is_active DESC, p.display_order ASC, p.id ASC`
       )
       .all() as Record<string, unknown>[];
 
@@ -1017,6 +1111,7 @@ export function createApp(options: CreateAppOptions) {
       mandatorySkills: parseJsonSafe<string[]>(r.mandatory_skills as string, []),
       preferredSkills: parseJsonSafe<string[]>(r.preferred_skills as string, []),
       isActive: Boolean(r.is_active),
+      displayOrder: Number(r.display_order ?? 1000),
       candidateCount: Number(r.candidate_count || 0),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
@@ -1026,7 +1121,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.post('/api/positions', requireAuth, (req, res) => {
-    const title = String(req.body?.title || '').trim();
+    const title = normalizePositionTitle(req.body?.title);
     const department = String(req.body?.department || 'Architecture').trim();
     const minExperienceYears = Number(req.body?.minExperienceYears ?? 0);
     const maxExperienceYears =
@@ -1048,14 +1143,29 @@ export function createApp(options: CreateAppOptions) {
       return;
     }
 
+    const duplicate = db
+      .prepare('SELECT id FROM job_positions WHERE LOWER(TRIM(title)) = LOWER(?)')
+      .get(title);
+    if (duplicate) {
+      res.status(409).json({ error: 'A job position with this title already exists.' });
+      return;
+    }
+
+    const nextOrderRow = db
+      .prepare(
+        'SELECT COALESCE(MAX(display_order), 16) + 1 AS next_order FROM job_positions WHERE display_order < 1000'
+      )
+      .get() as { next_order: number };
+    const displayOrder = Number(nextOrderRow?.next_order || 17);
+
     const now = new Date().toISOString();
     try {
       const info = db
         .prepare(
           `INSERT INTO job_positions (
             title, department, min_experience_years, max_experience_years,
-            description, mandatory_skills, preferred_skills, is_active, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+            description, mandatory_skills, preferred_skills, is_active, display_order, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
         )
         .run(
           title,
@@ -1065,6 +1175,7 @@ export function createApp(options: CreateAppOptions) {
           description,
           JSON.stringify(mandatorySkills),
           JSON.stringify(preferredSkills),
+          displayOrder,
           now,
           now
         );
@@ -1092,6 +1203,7 @@ export function createApp(options: CreateAppOptions) {
           mandatorySkills,
           preferredSkills,
           isActive: true,
+          displayOrder,
           candidateCount: 0,
           createdAt: now,
           updatedAt: now,
@@ -1114,9 +1226,17 @@ export function createApp(options: CreateAppOptions) {
       return;
     }
 
-    const title = String(req.body?.title || '').trim();
-    if (!title) {
+    const title = normalizePositionTitle(req.body?.title);
+    if (!title || title.length < 2) {
       res.status(400).json({ error: 'Job position title is required.' });
+      return;
+    }
+
+    const duplicate = db
+      .prepare('SELECT id FROM job_positions WHERE LOWER(TRIM(title)) = LOWER(?) AND id != ?')
+      .get(title, id);
+    if (duplicate) {
+      res.status(409).json({ error: 'Another job position already uses this title.' });
       return;
     }
 
@@ -1678,7 +1798,11 @@ export function createApp(options: CreateAppOptions) {
       });
 
       let analysisId: number | null = null;
-      if (docType === 'resume' && aiWorker.getSetting('AUTO_AI_ON_UPLOAD', 'true') === 'true') {
+      if (
+        docType === 'resume' &&
+        aiWorker.isOllamaEnabled() &&
+        aiWorker.getSetting('AUTO_AI_ON_UPLOAD', 'true') === 'true'
+      ) {
         analysisId = aiWorker.enqueueAnalysis({
           candidateId,
           applicationId: appRow.id,
@@ -1776,6 +1900,14 @@ export function createApp(options: CreateAppOptions) {
 
     if (!latestResume) {
       res.status(400).json({ error: 'Upload a PDF or DOCX resume before generating an AI summary.' });
+      return;
+    }
+
+    if (!aiWorker.isOllamaEnabled()) {
+      res.status(400).json({
+        error:
+          'Local Ollama AI processing is currently disabled in AI Settings. Enable AI in Settings before generating a summary.',
+      });
       return;
     }
 
@@ -2120,31 +2252,39 @@ export function createApp(options: CreateAppOptions) {
 
   // ==================== SETTINGS & OLLAMA CONFIG ====================
   app.get('/api/settings', requireAuth, (_req, res) => {
+    const lastConnectedRaw = aiWorker.getSetting('OLLAMA_LAST_CONNECTED_AT', '').trim();
     res.json({
       settings: {
+        ollamaEnabled: aiWorker.isOllamaEnabled(),
         ollamaBaseUrl: aiWorker.getSetting(
           'OLLAMA_BASE_URL',
           process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
         ),
         ollamaModel: aiWorker.getSetting(
           'OLLAMA_MODEL',
-          process.env.OLLAMA_MODEL || 'llama3.1:8b'
+          process.env.OLLAMA_MODEL || 'qwen3:4b'
         ),
-        ollamaTimeoutMs: Number(aiWorker.getSetting('OLLAMA_TIMEOUT_MS', '120000')),
+        ollamaTimeoutMs: Number(
+          aiWorker.getSetting('OLLAMA_TIMEOUT_MS', process.env.OLLAMA_TIMEOUT_MS || '180000')
+        ),
+        ollamaLastConnectedAt: lastConnectedRaw || null,
         autoAiOnUpload: aiWorker.getSetting('AUTO_AI_ON_UPLOAD', 'true') === 'true',
         duplicateWarningEnabled: aiWorker.getSetting('DUPLICATE_WARNING_ENABLED', 'true') === 'true',
         backupRetentionDays: Number(aiWorker.getSetting('BACKUP_RETENTION_DAYS', '30')),
+        dataRetentionDays: Number(aiWorker.getSetting('DATA_RETENTION_DAYS', '365')),
       },
     });
   });
 
   app.put('/api/settings', requireAdmin, (req, res) => {
+    const ollamaEnabled = req.body?.ollamaEnabled !== false;
     const baseUrl = String(req.body?.ollamaBaseUrl || '').trim();
     const model = String(req.body?.ollamaModel || '').trim();
-    const timeoutMs = Number(req.body?.ollamaTimeoutMs ?? 120000);
+    const timeoutMs = Number(req.body?.ollamaTimeoutMs ?? 180000);
     const autoAiOnUpload = req.body?.autoAiOnUpload !== false;
     const duplicateWarningEnabled = req.body?.duplicateWarningEnabled !== false;
     const backupRetentionDays = Math.max(1, Number(req.body?.backupRetentionDays ?? 30));
+    const dataRetentionDays = Math.max(30, Number(req.body?.dataRetentionDays ?? 365));
 
     if (!baseUrl || (!baseUrl.startsWith('http://') && !baseUrl.startsWith('https://'))) {
       res.status(400).json({ error: 'Enter a valid local Ollama HTTP/HTTPS URL.' });
@@ -2162,12 +2302,14 @@ export function createApp(options: CreateAppOptions) {
     );
 
     const tx = db.transaction(() => {
+      upsert.run('OLLAMA_ENABLED', String(ollamaEnabled), now);
       upsert.run('OLLAMA_BASE_URL', baseUrl, now);
       upsert.run('OLLAMA_MODEL', model, now);
       upsert.run('OLLAMA_TIMEOUT_MS', String(Math.max(10000, timeoutMs)), now);
       upsert.run('AUTO_AI_ON_UPLOAD', String(autoAiOnUpload), now);
       upsert.run('DUPLICATE_WARNING_ENABLED', String(duplicateWarningEnabled), now);
       upsert.run('BACKUP_RETENTION_DAYS', String(backupRetentionDays), now);
+      upsert.run('DATA_RETENTION_DAYS', String(dataRetentionDays), now);
 
       logAudit(db, {
         userId: req.user!.id,
@@ -2175,7 +2317,13 @@ export function createApp(options: CreateAppOptions) {
         userRole: req.user!.role,
         action: 'SETTINGS_UPDATED',
         entityType: 'system_settings',
-        details: { ollamaBaseUrl: baseUrl, ollamaModel: model, autoAiOnUpload },
+        details: {
+          ollamaEnabled,
+          ollamaBaseUrl: baseUrl,
+          ollamaModel: model,
+          autoAiOnUpload,
+          dataRetentionDays,
+        },
         ipAddress: getClientIp(req),
       });
     });
@@ -2187,9 +2335,65 @@ export function createApp(options: CreateAppOptions) {
   app.post('/api/settings/ollama/test', requireAuth, async (req, res) => {
     const baseUrl =
       String(req.body?.ollamaBaseUrl || '').trim() ||
-      aiWorker.getSetting('OLLAMA_BASE_URL', 'http://127.0.0.1:11434');
+      aiWorker.getSetting('OLLAMA_BASE_URL', process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434');
     const result = await testOllamaConnection(baseUrl);
-    res.json(result);
+    let lastConnectedAt: string | null =
+      aiWorker.getSetting('OLLAMA_LAST_CONNECTED_AT', '').trim() || null;
+    if (result.reachable) {
+      lastConnectedAt = new Date().toISOString();
+      aiWorker.setSetting('OLLAMA_LAST_CONNECTED_AT', lastConnectedAt);
+    }
+    res.json({ ...result, lastConnectedAt });
+  });
+
+  app.post('/api/settings/ollama/test-analysis', requireAdmin, async (req, res) => {
+    if (!aiWorker.isOllamaEnabled()) {
+      res.status(400).json({
+        success: false,
+        error: 'Local Ollama AI is currently disabled. Enable AI before running a test analysis.',
+      });
+      return;
+    }
+
+    const baseUrl =
+      String(req.body?.ollamaBaseUrl || '').trim() ||
+      aiWorker.getSetting('OLLAMA_BASE_URL', process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434');
+    const model =
+      String(req.body?.ollamaModel || '').trim() ||
+      aiWorker.getSetting('OLLAMA_MODEL', process.env.OLLAMA_MODEL || 'qwen3:4b');
+    const timeoutMs = Number(
+      aiWorker.getSetting('OLLAMA_TIMEOUT_MS', process.env.OLLAMA_TIMEOUT_MS || '180000')
+    );
+
+    const result = await runSampleResumeAnalysisTest({
+      baseUrl,
+      model,
+      timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 180000,
+    });
+
+    let lastConnectedAt: string | null =
+      aiWorker.getSetting('OLLAMA_LAST_CONNECTED_AT', '').trim() || null;
+    if (result.success) {
+      lastConnectedAt = new Date().toISOString();
+      aiWorker.setSetting('OLLAMA_LAST_CONNECTED_AT', lastConnectedAt);
+    }
+
+    logAudit(db, {
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      userRole: req.user!.role,
+      action: 'OLLAMA_TEST_ANALYSIS',
+      entityType: 'ollama_ai',
+      details: {
+        success: result.success,
+        model: result.model,
+        durationMs: result.durationMs,
+        error: result.error || null,
+      },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ...result, lastConnectedAt });
   });
 
   // ==================== HR USER MANAGEMENT (ADMIN ONLY) ====================
@@ -2315,6 +2519,135 @@ export function createApp(options: CreateAppOptions) {
         ipAddress: getClientIp(req),
       });
       res.status(201).json({ backup });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ==================== ADMIN DEMO CLEANUP MIGRATION & RETENTION ====================
+  app.get('/api/admin/demo-cleanup/preview', requireAdmin, (_req, res) => {
+    res.json({ preview: previewLegacyDemoData(db) });
+  });
+
+  app.post('/api/admin/demo-cleanup/execute', requireAdmin, async (req, res, next) => {
+    try {
+      const confirmation = String(req.body?.confirmation || '').trim();
+      if (confirmation !== 'CONFIRM DEMO CLEANUP') {
+        res.status(400).json({
+          error:
+            'Explicit confirmation required. Type "CONFIRM DEMO CLEANUP" to back up the database and remove legacy demo records.',
+        });
+        return;
+      }
+
+      const backup = await createSystemBackup({
+        db,
+        uploadDir: options.uploadDir,
+        backupDir: options.backupDir,
+      });
+
+      const result = executeLegacyDemoCleanup({
+        db,
+        uploadDir: options.uploadDir,
+        actor: {
+          id: req.user!.id,
+          fullName: req.user!.fullName,
+          role: req.user!.role,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ backup, result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/admin/retention/purge', requireAdmin, async (req, res, next) => {
+    try {
+      const confirmation = String(req.body?.confirmation || '').trim();
+      if (confirmation !== 'CONFIRM RETENTION PURGE') {
+        res.status(400).json({
+          error:
+            'Explicit confirmation required. Type "CONFIRM RETENTION PURGE" to purge expired archived records.',
+        });
+        return;
+      }
+
+      const retentionDays = Math.max(
+        30,
+        Number(aiWorker.getSetting('DATA_RETENTION_DAYS', '365'))
+      );
+      const cutoffIso = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+
+      const expired = db
+        .prepare(
+          `SELECT id, candidate_code FROM candidates WHERE is_archived = 1 AND updated_at < ?`
+        )
+        .all(cutoffIso) as { id: number; candidate_code: string }[];
+
+      const backup = await createSystemBackup({
+        db,
+        uploadDir: options.uploadDir,
+        backupDir: options.backupDir,
+      });
+
+      if (expired.length === 0) {
+        res.json({
+          backup,
+          purgedCandidates: 0,
+          purgedFiles: 0,
+          retentionDays,
+        });
+        return;
+      }
+
+      const ids = expired.map((e) => e.id);
+      const placeholders = ids.map(() => '?').join(',');
+      const docs = db
+        .prepare(
+          `SELECT stored_filename FROM candidate_documents WHERE candidate_id IN (${placeholders})`
+        )
+        .all(...ids) as { stored_filename: string }[];
+
+      const tx = db.transaction(() => {
+        db.prepare(`DELETE FROM candidates WHERE id IN (${placeholders})`).run(...ids);
+        logAudit(db, {
+          userId: req.user!.id,
+          userName: req.user!.fullName,
+          userRole: req.user!.role,
+          action: 'DATA_RETENTION_PURGE',
+          entityType: 'candidate',
+          details: {
+            retentionDays,
+            cutoffIso,
+            purgedCandidateCodes: expired.map((e) => e.candidate_code),
+            backupId: backup.id,
+          },
+          ipAddress: getClientIp(req),
+        });
+      });
+      tx();
+
+      let purgedFiles = 0;
+      for (const d of docs) {
+        const filePath = path.join(options.uploadDir, path.basename(d.stored_filename));
+        if (fs.existsSync(filePath)) {
+          try {
+            fs.unlinkSync(filePath);
+            purgedFiles += 1;
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      res.json({
+        backup,
+        purgedCandidates: ids.length,
+        purgedFiles,
+        retentionDays,
+      });
     } catch (err) {
       next(err);
     }

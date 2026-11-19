@@ -3,10 +3,12 @@ import type {
   CandidateDetail,
   CandidateListItem,
   DashboardSummary,
+  DemoCleanupPreview,
   DuplicateMatch,
   HrUser,
   InterviewRecord,
   JobPosition,
+  OllamaTestAnalysisResult,
   ReportType,
   ResumeAiAnalysis,
   SystemSettings,
@@ -164,7 +166,18 @@ export const api = {
     return URL.createObjectURL(blob);
   },
 
-  // Auth
+  // Auth & Initial Setup
+  getSetupStatus: () => request<{ needsInitialSetup: boolean }>('/api/auth/setup-status'),
+  setupInitialAdmin: async (payload: { fullName: string; email: string; password: string }) => {
+    const data = await request<{ user: HrUser; token: string }>('/api/auth/setup-admin', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (data.token) {
+      setAuthToken(data.token);
+    }
+    return data;
+  },
   me: () => request<{ user: HrUser | null }>('/api/auth/session'),
   login: async (email: string, password: string) => {
     const data = await request<{ user: HrUser; token: string }>('/api/auth/login', {
@@ -364,11 +377,22 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   testOllama: (ollamaBaseUrl?: string) =>
-    request<{ reachable: boolean; baseUrl: string; models: string[]; error?: string }>(
-      '/api/settings/ollama/test',
+    request<{
+      reachable: boolean;
+      baseUrl: string;
+      models: string[];
+      lastConnectedAt?: string | null;
+      error?: string;
+    }>('/api/settings/ollama/test', {
+      method: 'POST',
+      body: JSON.stringify({ ollamaBaseUrl }),
+    }),
+  testOllamaAnalysis: (payload?: { ollamaBaseUrl?: string; ollamaModel?: string }) =>
+    request<OllamaTestAnalysisResult & { lastConnectedAt?: string | null }>(
+      '/api/settings/ollama/test-analysis',
       {
         method: 'POST',
-        body: JSON.stringify({ ollamaBaseUrl }),
+        body: JSON.stringify(payload || {}),
       }
     ),
   getUsers: () => request<{ users: HrUser[] }>('/api/users'),
@@ -387,6 +411,26 @@ export const api = {
     request<{
       backup: { id: string; createdAt: string; dbSizeBytes: number; uploadsCount: number; path: string };
     }>('/api/backups', { method: 'POST' }),
+  previewDemoCleanup: () =>
+    request<{ preview: DemoCleanupPreview }>('/api/admin/demo-cleanup/preview'),
+  executeDemoCleanup: (confirmation: string) =>
+    request<{
+      backup: { id: string; createdAt: string; dbSizeBytes: number; uploadsCount: number; path: string };
+      result: { deletedCandidates: number; deletedFiles: number; preservedCandidates: number };
+    }>('/api/admin/demo-cleanup/execute', {
+      method: 'POST',
+      body: JSON.stringify({ confirmation }),
+    }),
+  purgeExpiredArchived: (confirmation: string) =>
+    request<{
+      backup: { id: string; createdAt: string; dbSizeBytes: number; uploadsCount: number; path: string };
+      purgedCandidates: number;
+      purgedFiles: number;
+      retentionDays: number;
+    }>('/api/admin/retention/purge', {
+      method: 'POST',
+      body: JSON.stringify({ confirmation }),
+    }),
   getAuditLogs: (search?: string) =>
     request<{ logs: AuditLogRecord[] }>(`/api/audit-logs${toQueryString({ search })}`),
 };

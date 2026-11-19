@@ -140,6 +140,8 @@ export function CandidateFormView({
     return () => clearTimeout(timer);
   }, [mode, form.contactNumber, form.email, form.fullName, form.city]);
 
+  const selectedPosition = positions.find((p) => p.id === form.positionId);
+
   const filteredPositions = useMemo(() => {
     const q = positionSearch.trim().toLowerCase();
     if (!q) return positions;
@@ -147,8 +149,6 @@ export function CandidateFormView({
       (p) => p.title.toLowerCase().includes(q) || p.department.toLowerCase().includes(q)
     );
   }, [positions, positionSearch]);
-
-  const selectedPosition = positions.find((p) => p.id === form.positionId);
 
   const handleResumeSelect = (file: File | undefined | null) => {
     if (!file) return;
@@ -201,9 +201,9 @@ export function CandidateFormView({
         mandatorySkills: [],
         preferredSkills: [],
       });
-      setPositions((prev) => [...prev, res.position].sort((a, b) => a.title.localeCompare(b.title)));
+      setPositions((prev) => [...prev, res.position]);
       setForm((prev) => ({ ...prev, positionId: res.position.id }));
-      setPositionSearch(res.position.title);
+      setPositionSearch('');
       setAddingPosition(false);
       setPositionDropdownOpen(false);
       setNewPosTitle('');
@@ -563,35 +563,49 @@ export function CandidateFormView({
                   role="combobox"
                   aria-expanded={positionDropdownOpen}
                   aria-autocomplete="list"
-                  value={positionDropdownOpen ? positionSearch : selectedPosition?.title || positionSearch}
+                  aria-controls="cand-position-listbox"
+                  value={positionDropdownOpen ? positionSearch : selectedPosition?.title || ''}
                   onFocus={() => {
                     setPositionDropdownOpen(true);
-                    setPositionSearch(selectedPosition?.title || '');
+                    setPositionSearch('');
                   }}
                   onChange={(e) => {
                     setPositionSearch(e.target.value);
                     setPositionDropdownOpen(true);
                   }}
-                  placeholder="Search or select position..."
+                  placeholder={selectedPosition?.title || 'Search or select position...'}
                   className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:border-[#EA580C] focus:outline-none"
                 />
                 {positionDropdownOpen && (
-                  <div className="absolute z-20 mt-1 w-full bg-white border border-zinc-200 rounded-lg shadow-lg max-h-64 overflow-y-auto">
+                  <div
+                    id="cand-position-listbox"
+                    role="listbox"
+                    aria-label="Position Applied For options"
+                    className="absolute z-20 mt-1 w-full bg-white border border-zinc-200 rounded-lg shadow-lg max-h-72 overflow-y-auto"
+                  >
                     {filteredPositions.map((pos) => (
                       <button
                         key={pos.id}
                         type="button"
+                        role="option"
+                        aria-selected={form.positionId === pos.id}
                         onClick={() => {
                           setForm({ ...form, positionId: pos.id });
-                          setPositionSearch(pos.title);
+                          setPositionSearch('');
                           setPositionDropdownOpen(false);
+                          setErrors((prev) => {
+                            if (!prev.positionId) return prev;
+                            const next = { ...prev };
+                            delete next.positionId;
+                            return next;
+                          });
                         }}
-                        className={`w-full text-left px-3.5 py-2 text-sm hover:bg-orange-50 flex items-center justify-between cursor-pointer ${
+                        className={`w-full text-left px-3.5 py-2 text-sm hover:bg-orange-50 flex items-center justify-between gap-3 cursor-pointer ${
                           form.positionId === pos.id ? 'bg-orange-50/70 font-semibold text-[#C2410C]' : 'text-zinc-800'
                         }`}
                       >
                         <span>{pos.title}</span>
-                        <span className="text-xs text-zinc-400">{pos.department}</span>
+                        <span className="text-xs text-zinc-400 shrink-0 text-right">{pos.department}</span>
                       </button>
                     ))}
                     {filteredPositions.length === 0 && (

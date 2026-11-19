@@ -187,5 +187,12 @@ test('Ollama prompt builder isolates untrusted resume text and parser validates 
     parsed.extractedInfo
   );
   assert.equal(comparison[0].status, 'match');
+
+  // Verify Qwen3 <think>...</think> wrapper is stripped cleanly before JSON parsing
+  const wrappedWithThink = `<think>Evaluating architectural resume fields carefully...</think>\n${validJson}`;
+  const parsedThink = parseAndValidateOllamaResponse(wrappedWithThink);
+  assert.equal(parsedThink.extractedInfo.candidateName, 'Rohan Mehta');
+
   assert.throws(() => parseAndValidateOllamaResponse('not json at all'));
 });
+

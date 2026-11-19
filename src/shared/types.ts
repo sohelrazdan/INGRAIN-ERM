@@ -69,6 +69,7 @@ export interface JobPosition {
   mandatorySkills: string[];
   preferredSkills: string[];
   isActive: boolean;
+  displayOrder?: number;
   candidateCount?: number;
   createdAt: string;
   updatedAt: string;
@@ -250,12 +251,45 @@ export interface DashboardSummary {
 }
 
 export interface SystemSettings {
+  ollamaEnabled: boolean;
   ollamaBaseUrl: string;
   ollamaModel: string;
   ollamaTimeoutMs: number;
+  ollamaLastConnectedAt: string | null;
   autoAiOnUpload: boolean;
   duplicateWarningEnabled: boolean;
   backupRetentionDays: number;
+  dataRetentionDays: number;
+}
+
+export interface DemoCleanupPreview {
+  candidateCount: number;
+  candidates: {
+    id: number;
+    candidateCode: string;
+    fullName: string;
+    email: string;
+    submittedAt: string;
+  }[];
+  demoUserCount: number;
+  demoUsers: {
+    id: number;
+    fullName: string;
+    email: string;
+    role: UserRole;
+  }[];
+  genuineCandidatesPreserved: number;
+}
+
+export interface OllamaTestAnalysisResult {
+  success: boolean;
+  model: string;
+  baseUrl: string;
+  durationMs: number;
+  professionalSummary?: string;
+  interviewQuestionsCount?: number;
+  technicalSkillsCount?: number;
+  error?: string;
 }
 
 export type ReportType =

@@ -30,6 +30,10 @@ export function AiInsightsView({ onSelectCandidate }: AiInsightsViewProps) {
     models: string[];
     error?: string;
   } | null>(null);
+  const [aiSettings, setAiSettings] = useState<{
+    ollamaEnabled: boolean;
+    ollamaModel: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -67,6 +71,15 @@ export function AiInsightsView({ onSelectCandidate }: AiInsightsViewProps) {
 
   useEffect(() => {
     void checkOllama();
+    api
+      .getSettings()
+      .then((res) =>
+        setAiSettings({
+          ollamaEnabled: res.settings.ollamaEnabled,
+          ollamaModel: res.settings.ollamaModel,
+        })
+      )
+      .catch(() => {});
   }, [checkOllama]);
 
   const handleRetryFailed = async () => {
@@ -143,15 +156,25 @@ export function AiInsightsView({ onSelectCandidate }: AiInsightsViewProps) {
       {ollamaCheck && (
         <div
           className={`rounded-xl border px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-            ollamaCheck.reachable
+            aiSettings && !aiSettings.ollamaEnabled
+              ? 'bg-zinc-50 border-zinc-200 text-zinc-700'
+              : ollamaCheck.reachable
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : 'bg-zinc-50 border-zinc-200 text-zinc-700'
           }`}
         >
           <div>
             <strong>Local Ollama Endpoint:</strong>{' '}
-            <span className="font-mono">{ollamaCheck.baseUrl}</span> ·{' '}
-            {ollamaCheck.reachable
+            <span className="font-mono">{ollamaCheck.baseUrl}</span>
+            {aiSettings ? (
+              <>
+                {' · '}Model: <span className="font-mono">{aiSettings.ollamaModel}</span>
+              </>
+            ) : null}
+            {' · '}
+            {aiSettings && !aiSettings.ollamaEnabled
+              ? 'AI processing is currently disabled in AI Settings.'
+              : ollamaCheck.reachable
               ? `Connected (${ollamaCheck.models.length} local model${ollamaCheck.models.length === 1 ? '' : 's'} available: ${ollamaCheck.models.join(', ') || 'none pulled'})`
               : `Not reachable from current host (${ollamaCheck.error || 'service offline'}). Previously completed analyses remain available below; click Retry once local Ollama is running.`}
           </div>
@@ -268,6 +291,9 @@ export function AiInsightsView({ onSelectCandidate }: AiInsightsViewProps) {
 
               {selected.status === 'Completed' ? (
                 <div className="space-y-5 text-sm">
+                  <div className="rounded-lg bg-amber-50/80 border border-amber-200 px-3.5 py-2 text-xs text-amber-900">
+                    <strong>AI Generated — Verify Before Use.</strong> Verify extracted facts against the original uploaded resume before hiring decisions.
+                  </div>
                   <div>
                     <h3 className="text-xs font-semibold text-zinc-500 mb-1.5">
                       Professional Summary
